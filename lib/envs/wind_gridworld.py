@@ -132,20 +132,36 @@ class MazeEnv(tk.Tk, object):
 
         # 根据当前位置来获得回报值及是否终止
         if s_ == self.canvas.coords(self.oval):
-            reward = 2
+            reward = 10
             done = True
-            s_ = 'terminal'
+            # s_ = 'terminal'
             oval_flag = True
         elif s_ in [self.canvas.coords(self.hell1), 
                     self.canvas.coords(self.hell2),
-                    self.canvas.coords(self.hell3), self.canvas.coords(self.hell4)]:
-            reward = -2
+                    self.canvas.coords(self.hell3), 
+                    self.canvas.coords(self.hell4)]:
+            reward = -10
             done = True
-            s_ = 'terminal'
+            # s_ = 'terminal'
         else:
-            reward = -0.1
+            reward = -0.5
             done = False
         return s_, reward, done, oval_flag
+    
+    def _get_terminal_coords(self):
+        return [
+            self.canvas.coords(self.oval),
+            self.canvas.coords(self.hell1),
+            self.canvas.coords(self.hell2),
+            self.canvas.coords(self.hell3),
+            self.canvas.coords(self.hell4),
+        ]
+
+    def is_terminal(self, s):
+        # 如果是列表则比较（正常调用），若 s 是字符串则解析
+            targets = self._get_terminal_coords()
+            return True if s in targets else False
+
 
     def render(self):
         time.sleep(0.1)
