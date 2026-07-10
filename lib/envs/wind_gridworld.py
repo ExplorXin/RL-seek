@@ -86,9 +86,33 @@ class MazeEnv(tk.Tk, object):
                 wind[0] - 20, wind[1] - 20,
                 wind[0] + 20, wind[1] + 20,
                 fill='Gainsboro')
-
         # 画布展示
         self.canvas.pack()
+
+
+    def get_terminal_coords(self):
+        return [
+            self.canvas.coords(self.oval),
+            self.canvas.coords(self.hell1),
+            self.canvas.coords(self.hell2),
+            self.canvas.coords(self.hell3),
+            self.canvas.coords(self.hell4),
+        ]
+
+    def is_terminal(self, s):
+        targets = self.get_terminal_coords()
+        return True if s in targets else False
+    
+    # 判断当前状态是否在风道
+    def judge_wind(self, observation):
+        # 求出中心点坐标
+        x = (observation[0] + observation[2]) / 2
+        # 当横坐标为 140 时为风道
+        return True if x==140 else False
+    
+    def render(self):
+        time.sleep(0.1)
+        self.update()
 
     # 根据当前的状态重置画布(为了展示动态效果)
     def reset(self, render=True):
@@ -109,63 +133,55 @@ class MazeEnv(tk.Tk, object):
 # 根据当前行为,确认下一步的位置
     def step(self, action):
         s = self.canvas.coords(self.rect)
+        # 基础行动
         base_action = np.array([0, 0])
-        if action == 0: # 上
-            if s[1] > unit:
-                base_action[1] -= unit
-        elif action == 1: # 下
-            if s[1] < (rows - 1) * unit:
-                base_action[1] += unit
-        elif action == 2: # 左
-            if s[0] > unit:
-                base_action[0] -= unit
-        elif action == 3: # 右
-            if s[0] < (cols - 1) * unit:
-                base_action[0] += unit
+        if action == 0 and s[1]>unit:                  # 上
+            base_action[1] -= unit
+        elif action == 1 and s[1] < (rows - 1) * unit: # 下
+            base_action[1] += unit
+        elif action == 2 and s[0] > unit:              # 左
+            base_action[0] -= unit
+        elif action == 3 and s[0] < (cols - 1) * unit: # 右
+            base_action[0] += unit
 
-    # 在画布上将探险者移动到下一位置
+        # 在画布上将探险者移动到下一位置
         self.canvas.move(self.rect, base_action[0], base_action[1])
         # 重新渲染整个界面
         s_ = self.canvas.coords(self.rect)
-        oval_flag = False
+
+        def results(s_):
+            oval_flag = False
+            # 根据当前位置来获得回报值及是否终止
+            if s_ == self.canvas.coords(self.oval):
+                reward = 10
+                done = True
+                oval_flag = True
+            elif s_ in [self.canvas.coords(self.hell1), 
+                        self.canvas.coords(self.hell2),
+                        self.canvas.coords(self.hell3), 
+                        self.canvas.coords(self.hell4)]:
+                reward = -10
+                done = True
+            else:
+                reward = -0.5
+                done = False
+            return reward, done, oval_flag
+        reward, done, oval_flag = results(s_)
+        
+        # 考虑风道情况
+        if action==0 and self.judge_wind(s) and s_[1]>unit and (not done):
+            self.canvas.move(self.rect, base_action[0], -unit)
+            s_ = self.canvas.coords(self.rect)
+
+            reward_2, done_2, oval_flag_2 = results(s_)
+
+            reward = reward_2 if done_2 else reward
+            done = done_2
+            oval_flag = oval_flag_2
 
 
-        # 根据当前位置来获得回报值及是否终止
-        if s_ == self.canvas.coords(self.oval):
-            reward = 10
-            done = True
-            # s_ = 'terminal'
-            oval_flag = True
-        elif s_ in [self.canvas.coords(self.hell1), 
-                    self.canvas.coords(self.hell2),
-                    self.canvas.coords(self.hell3), 
-                    self.canvas.coords(self.hell4)]:
-            reward = -10
-            done = True
-            # s_ = 'terminal'
-        else:
-            reward = -0.5
-            done = False
         return s_, reward, done, oval_flag
-    
-    def _get_terminal_coords(self):
-        return [
-            self.canvas.coords(self.oval),
-            self.canvas.coords(self.hell1),
-            self.canvas.coords(self.hell2),
-            self.canvas.coords(self.hell3),
-            self.canvas.coords(self.hell4),
-        ]
 
-    def is_terminal(self, s):
-        # 如果是列表则比较（正常调用），若 s 是字符串则解析
-            targets = self._get_terminal_coords()
-            return True if s in targets else False
-
-
-    def render(self):
-        time.sleep(0.1)
-        self.update()
 
     # 根据传入策略进行界面的渲染
     def render_by_policy(self, policy_grid):
