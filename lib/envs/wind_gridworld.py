@@ -163,21 +163,25 @@ class MazeEnv(tk.Tk, object):
                 reward = -10
                 done = True
             else:
-                reward = -0.5
+                reward = -1
                 done = False
             return reward, done, oval_flag
         reward, done, oval_flag = results(s_)
         
         # 考虑风道情况
-        if action==0 and self.judge_wind(s) and s_[1]>unit and (not done):
-            self.canvas.move(self.rect, base_action[0], -unit)
-            s_ = self.canvas.coords(self.rect)
+        if self.judge_wind(s):
+            if action==0 and s_[1]>unit and (not done):
+                self.canvas.move(self.rect, base_action[0], -unit)
+                s_ = self.canvas.coords(self.rect)
 
-            reward_2, done_2, oval_flag_2 = results(s_)
+                reward_2, done_2, oval_flag_2 = results(s_)
 
-            reward = reward_2 if done_2 else reward
-            done = done_2
-            oval_flag = oval_flag_2
+                reward = reward_2 if done_2 else reward
+                done = done_2
+                oval_flag = oval_flag_2
+            # 风道风向向上,智能体在风道向下走时会进行惩罚(回报会在原基础上减少 0.1)
+            if action==1:
+                reward -= 0.1
 
 
         return s_, reward, done, oval_flag
