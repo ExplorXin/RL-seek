@@ -1,7 +1,7 @@
 # import tensorflow as tf
 import tensorflow._api.v2.compat.v1 as tf
 tf.disable_eager_execution()
-
+import tensorflow_probability as tfp
 import numpy as np
 import gymnasium as gym
 import multiprocessing
@@ -10,6 +10,8 @@ import threading
 
 GAME = 'Pendulum-v1'                    # 环境名称
 GLOBAL_NET_SCOPE = 'Global_Net'         # 全局网络的范围名称
+RENDER = True                           # 是否渲染训练画面
+
 MAX_EP_STEP = 200                       # 每回合最大步数
 MAX_GLOBAL_EP = 2000                    # 最大回合数
 
@@ -19,6 +21,7 @@ ENTROPY_BETA = 0.01                     # 熵值
 
 GLOBAL_RUNNING_R = []                   # 全局运行时的回报
 GLOBAL_EP = 0                           # 全局的回合次数
+GLOBAL_LOCK = threading.Lock()          # 保护全局共享变量的线程锁
 
 OUTPUT_GRAPH = True                     # 是否输出 graph
 
@@ -79,15 +82,14 @@ class ACNet(object):
                 with tf.name_scope('wrap_a_out'):
                     mu, sigma = mu * A_BOUND[1], sigma + 1e-4
                 # 将计算出的行为值进行格式化后放入分发模块中
-                normal_dist = tf.distributions.Normal(mu, sigma)
+                normal_dist = tfp.distributions.Normal(mu, sigma)
 
                 with tf.name_scope('a_loss'):
                     # 使用函数计算log_prob使用更新公式θ<--θ+α∇_θlogπ_θ(s_t,a_t)v_t
                     log_prob = normal_dist.log_prob(self.a_his)
                     exp_v = log_prob * td
-                    entropy = normal_dist.entropy()  # 熵 = 噪声!鼓励探索行为(这个函数的
-                                                      # 意思是将确定性行为变得随机,以便
-                                                      # 得到更好的结果)
+                    entropy = normal_dist.entropy()  
+                    # 熵 = 噪声!鼓励探索行为(这个函数的意思是将确定性行为变得随机,以便得到更好的结果)
                     self.exp_v = ENTROPY_BETA * entropy + exp_v
                     # 计算行动者网络的损失
                     self.a_loss = tf.reduce_mean(-self.exp_v)
@@ -159,11 +161,14 @@ class Worker(object):
     def __init__(self, name, globalAC):
         self.name = name
         self.AC = ACNet(name, SESS, N_S, N_A, A_BOUND, OPT_A, OPT_C, globalAC=globalAC)
-        self.env = gym.make('Pendulum-v1')
+        if RENDER and name == 'W_0':
+            self.env = gym.make('Pendulum-v1', render_mode="human")
+        else:
+            self.env = gym.make('Pendulum-v1')
 
     def work(self):
         # 声明使用全局变量
-        global GLOBAL_RUNNING_R, GLOBAL_EP
+        global GLOBAL_RUNNING_R, GLOBAL_EP, GLOBAL_LOCK
         total_step = 1
         buffer_s, buffer_a, buffer_r = [], [], []        # 定义三个缓存数组: 状态、行为、回报
 
@@ -171,7 +176,7 @@ class Worker(object):
             s, _ = self.env.reset()
             ep_r = 0
             for ep_t in range(MAX_EP_STEP):
-                if self.name == 'W_0':
+                if RENDER and self.name == 'W_0':
                     self.env.render()
 
                 a = self.AC.choose_action(s)
@@ -210,17 +215,17 @@ class Worker(object):
                 s = s_
                 total_step += 1
                 if done:
-                    if len(GLOBAL_RUNNING_R) == 0:       # 记录运行中的回合回报
-                        GLOBAL_RUNNING_R.append(ep_r)
-                    else:
-                        # 对回报做一些特殊处理
-                        GLOBAL_RUNNING_R.append(0.9 * GLOBAL_RUNNING_R[-1] + 0.1 * ep_r)
-                    print(
-                        self.name,
-                        "Ep:", GLOBAL_EP,
-                        "| Ep_r: %i" % GLOBAL_RUNNING_R[-1],
-                    )
-                    GLOBAL_EP += 1
+                    with GLOBAL_LOCK:
+                        if len(GLOBAL_RUNNING_R) == 0:       # 记录运行中的回合回报
+                            GLOBAL_RUNNING_R.append(ep_r)
+                        else:
+                            # 对回报做一些特殊处理
+                            GLOBAL_RUNNING_R.append(0.9 * GLOBAL_RUNNING_R[-1] + 0.1 * ep_r)
+                        print(
+                            f'{self.name:<5}  Ep: {GLOBAL_EP:<4}'
+                            f'  | Ep_r: {GLOBAL_RUNNING_R[-1]:<10.2f}'
+                        )
+                        GLOBAL_EP += 1
                     break
 
 # ==========================================
@@ -230,8 +235,8 @@ if __name__ == "__main__":
     SESS = tf.Session()
 
     with tf.device("/cpu:0"):
-        OPT_A = tf.train.RMSPropOptimizer(LR_A, name='RMSPropA')
-        OPT_C = tf.train.RMSPropOptimizer(LR_C, name='RMSPropC')
+        OPT_A = tf.keras.optimizers.legacy.RMSprop(LR_A, name='RMSPropA')
+        OPT_C = tf.keras.optimizers.legacy.RMSprop(LR_C, name='RMSPropC')
         GLOBAL_AC = ACNet(GLOBAL_NET_SCOPE, SESS, N_S, N_A, A_BOUND, OPT_A, OPT_C)
         workers = []
         # 创建 Worker
@@ -245,8 +250,15 @@ if __name__ == "__main__":
 
     worker_threads = []
     for worker in workers:
-        t = threading.Thread(target=Worker.work)
+        t = threading.Thread(target=worker.work)
         t.start()
         worker_threads.append(t)
-    # 所有线程运行完毕之后再进行下面的操作,使用协调器进行线程管理
-    COORD.join(worker_threads)
+    try:
+        # 所有线程运行完毕之后再进行下面的操作,使用协调器进行线程管理
+        COORD.join(worker_threads)
+    except Exception:
+        COORD.request_stop()
+        raise
+    finally:
+        for t in worker_threads:
+            t.join()
