@@ -14,12 +14,12 @@ OUTPUT_GRAPH = True                   # 输出 Graph
 MAX_EPISODE = 3000                    # 最大片段
 DISPLAY_REWARD_THRESHOLD = 200        # 如果时间段的回报大于此阈值,渲染环境
 MAX_EP_STEPS = 1000                   # 在一个时间段内最大的时间步
-RENDER = False                        # 渲染耗费时间
+RENDER = True                         # 渲染
 GAMMA = 0.9                           # 折扣因子
 LR_A = 0.001                          # 行动者网络的学习率
 LR_C = 0.01                           # 评论家网络的学习率
 
-env = gym.make('CartPole-v1')         # 加载环境 CartPole
+env = gym.make('CartPole-v1', render_mode="human" if RENDER else None)
 env = env.unwrapped                   # 取消限制
 
 N_F = env.observation_space.shape[0]  # 4
@@ -33,7 +33,7 @@ critic = Critic(sess, n_features=N_F, lr=LR_C)
 sess.run(tf.global_variables_initializer())
 
 if OUTPUT_GRAPH:
-    tf.compat.v1.summary.FileWriter("logs/", sess.graph)
+    tf.compat.v1.summary.FileWriter("AC/logs/", sess.graph)
 
 
 for i_episode in range(MAX_EPISODE):
@@ -41,7 +41,7 @@ for i_episode in range(MAX_EPISODE):
     t = 0
     track_r = []
     while True:
-        if RENDER: env.render(seed=1)
+        if RENDER: env.render()
 
         a = actor.choose_action(s)
 
